@@ -1,3 +1,4 @@
+
 using Content.Shared._RMC14.Areas;
 using Content.Shared._RMC14.Bioscan;
 using Content.Shared._RMC14.Xenonids.Evolution;
@@ -17,10 +18,11 @@ public abstract class SharedXenoAnnounceSystem : EntitySystem
     [Dependency] private readonly XenoEvolutionSystem _xenoEvolution = default!;
 
     [Dependency] protected readonly SharedXenoHiveSystem Hive = default!;
+
     public override void Initialize()
     {
         SubscribeLocalEvent<XenoAnnounceDeathComponent, MobStateChangedEvent>(OnAnnounceDeathMobStateChanged);
-        SubscribeLocalEvent<XenoConstructionAnnounceComponent, DestructionEventArgs>(OnAnnounceConstructionDestroyed); // Stories-XenoStructureAnnounce
+        SubscribeLocalEvent<XenoConstructionAnnounceComponent, DestructionEventArgs>(OnAnnounceConstructionDestroyed);
     }
 
     private void OnAnnounceDeathMobStateChanged(Entity<XenoAnnounceDeathComponent> ent, ref MobStateChangedEvent args)
@@ -41,7 +43,6 @@ public abstract class SharedXenoAnnounceSystem : EntitySystem
         }
     }
 
-    // Stories-XenoStructureAnnounce-Start
     private void OnAnnounceConstructionDestroyed(Entity<XenoConstructionAnnounceComponent> ent, ref DestructionEventArgs args)
     {
         var comp = ent.Comp;
@@ -56,24 +57,12 @@ public abstract class SharedXenoAnnounceSystem : EntitySystem
             AnnounceSameHive(ent.Owner, message, color: comp.Color);
     }
 
-    // Stories-XenoStructureAnnounce-End
     public string WrapHive(string message, Color? color = null)
     {
         color ??= Color.FromHex("#921992");
         return $"[color={color.Value.ToHex()}][font size=16][bold]{message}[/bold][/font][/color]\n";
     }
 
-    /// <summary>
-    ///
-    /// </summary>
-    /// <param name="source"></param>
-    /// <param name="filter"></param>
-    /// <param name="message">Message to send into chat</param>
-    /// <param name="wrapped"></param>
-    /// <param name="sound"></param>
-    /// <param name="popup"></param>
-    /// <param name="needsQueen">Whether the message can only be sent if the hive has an active queen</param>
-    /// <param name="includeGhosts">Whether to add all ghosts to the recipients outside the provided filter.</param>
     public virtual void Announce(EntityUid source,
         Filter filter,
         string message,
@@ -148,6 +137,23 @@ public abstract class SharedXenoAnnounceSystem : EntitySystem
     {
         var sound = new BioscanComponent().XenoSound;
         AnnounceAll(default, FormatQueenMother(message), sound);
+    }
+
+    public void AnnounceQueenMotherToHive(string hiveId, string message)
+    {
+        var hive = Hive.GetHiveById(hiveId);
+
+        if (hive == null)
+            return;
+
+        var sound = new BioscanComponent().XenoSound;
+
+        AnnounceToHive(
+            default,
+            hive.Value.Owner,
+            FormatQueenMother(message),
+            sound
+        );
     }
     // Stories-TTS-End
 }

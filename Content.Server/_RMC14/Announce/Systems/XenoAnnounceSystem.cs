@@ -4,8 +4,9 @@ using Content.Shared._RMC14.Announce;
 using Content.Shared._RMC14.Xenonids.Announce;
 using Content.Shared._RMC14.Xenonids.Evolution;
 using Content.Shared._RMC14.Xenonids.Word;
+using Content.Shared._RMC14.Xenonids.Hive;
 using Content.Shared._Stories.SCCVars;
-using Content.Shared._Stories.TTS; // Stories-TTS
+using Content.Shared._Stories.TTS;
 using Content.Shared.Chat;
 using Content.Shared.Database;
 using Content.Shared.Ghost;
@@ -23,10 +24,10 @@ public sealed class XenoAnnounceSystem : SharedXenoAnnounceSystem
 
     [Dependency] private readonly IAdminLogManager _adminLogs = default!;
     [Dependency] private readonly AnnouncementRouterSystem _announcementRouter = default!;
-    // Stories-TTS-Start
+
+    // Stories-TTS
     [Dependency] private readonly TTSSystem _tts = default!;
     [Dependency] private readonly IConfigurationManager _configManager = default!;
-    // Stories-TTS-End
 
     public override void Announce(
         EntityUid source,
@@ -97,7 +98,7 @@ public sealed class XenoAnnounceSystem : SharedXenoAnnounceSystem
         }, filter);
     }
 
-    // Stories-TTS-Start
+    // Stories-TTS
     public override void AnnounceQueenMother(string message)
     {
         var sound = new Content.Shared._RMC14.Bioscan.BioscanComponent().XenoSound;
@@ -106,16 +107,43 @@ public sealed class XenoAnnounceSystem : SharedXenoAnnounceSystem
 
         Announce(default, filter, message, format, sound);
 
+        PlayQueenMotherTTS(message, filter);
+    }
+
+    /// <summary>
+    /// Sends Queen Mother announcement to a specific hive.
+    /// </summary>
+    public void AnnounceQueenMotherToHive(EntityUid hiveUid, string message)
+    {
+        if (!TryComp<HiveComponent>(hiveUid, out _))
+        {
+            Log.Error($"Queen Mother tried to announce to invalid hive: {hiveUid}");
+            return;
+        }
+
+        var sound = new Content.Shared._RMC14.Bioscan.BioscanComponent().XenoSound;
+        var filter = Filter.Empty().AddWhereAttachedEntity(e => Hive.IsMember(e, hiveUid));
+        var format = FormatQueenMother(message);
+
+        Announce(default, filter, message, format, sound);
+
+        PlayQueenMotherTTS(message, filter);
+    }
+
+    private void PlayQueenMotherTTS(string message, Filter filter)
+    {
         var voice = _configManager.GetCVar(SCCVars.TTSQueenMotherVoice);
         var ttsMessage = Loc.GetString("tts-announce-queen-mother", ("message", message));
 
         if (!string.IsNullOrEmpty(voice))
+        {
             _tts.PlayGlobalTTS(
                 ttsMessage,
                 voice,
                 filter,
                 TTSAudioEffect.XenoHivemind,
                 isAnnounce: true);
+        }
     }
     // Stories-TTS-End
 

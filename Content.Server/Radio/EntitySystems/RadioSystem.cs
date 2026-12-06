@@ -1,4 +1,5 @@
 using Content.Server.Administration.Logs;
+using Content.Shared._RMC14.Xenonids.Hive;
 using Content.Server.Chat.Managers;
 using Content.Server.Chat.Systems;
 using Content.Server.Power.Components;
@@ -44,6 +45,7 @@ public sealed class RadioSystem : EntitySystem
     [Dependency] private readonly IReplayRecordingManager _replay = default!;
     [Dependency] private readonly IAdminLogManager _adminLogger = default!;
     [Dependency] private readonly IPrototypeManager _prototype = default!;
+    [Dependency] private readonly SharedXenoHiveSystem _hive = default!;
     [Dependency] private readonly IRobustRandom _random = default!;
     [Dependency] private readonly ChatSystem _chat = default!;
     [Dependency] private readonly IChatManager _chatManager = default!;
@@ -173,8 +175,8 @@ public sealed class RadioSystem : EntitySystem
 
             var showLanguageName = languagePrototype?.ShowLanguageName ?? false;
             var languageIcon = showLanguageName ? languagePrototype?.DisplayedLanguageIcon : null;
-            // RMC14
 
+            // RMC14
             var evt = new TransformSpeakerNameEvent(messageSource, MetaData(messageSource).EntityName);
             RaiseLocalEvent(messageSource, evt);
 
@@ -182,7 +184,10 @@ public sealed class RadioSystem : EntitySystem
 
             if (TryComp(messageSource, out JobPrefixComponent? prefix))
             {
-                var prefixText = (prefix.AdditionalPrefix != null ? $"{Loc.GetString(prefix.AdditionalPrefix.Value)} " : "") + Loc.GetString(prefix.Prefix);
+                var prefixText = (prefix.AdditionalPrefix != null
+                    ? $"{Loc.GetString(prefix.AdditionalPrefix.Value)} "
+                    : "") + Loc.GetString(prefix.Prefix);
+
                 if (TryComp(messageSource, out SquadMemberComponent? member) &&
                     TryComp(member.Squad, out SquadTeamComponent? team) &&
                     team.Radio != null &&
@@ -192,10 +197,13 @@ public sealed class RadioSystem : EntitySystem
                 }
                 else
                 {
-                    if (TryComp(messageSource, out FireteamMemberComponent? fireteamMember) && fireteamMember.Fireteam >= 0)
+                    if (TryComp(messageSource, out FireteamMemberComponent? fireteamMember) &&
+                        fireteamMember.Fireteam >= 0)
                     {
-                        prefixText += $" FT{fireteamMember.Fireteam + 1}" + (TryComp(messageSource, out FireteamLeaderComponent? fireteamLeader) ? " TL" : "");
+                        prefixText += $" FT{fireteamMember.Fireteam + 1}" +
+                            (TryComp(messageSource, out FireteamLeaderComponent? fireteamLeader) ? " TL" : "");
                     }
+
                     name = $"({prefixText}) {name}";
                 }
             }
@@ -207,11 +215,16 @@ public sealed class RadioSystem : EntitySystem
 
             // RMC14
             SpeechVerbPrototype speech;
-            // RMC14
-            if (evt.SpeechVerb != null && _prototype.TryIndex(evt.SpeechVerb, out var evntProto))
+
+            if (evt.SpeechVerb != null &&
+                _prototype.TryIndex(evt.SpeechVerb, out var evntProto))
+            {
                 speech = evntProto;
+            }
             else
+            {
                 speech = _chat.GetSpeechVerb(messageSource, message);
+            }
 
             var content = escapeMarkup
                 ? FormattedMessage.EscapeText(message)
@@ -220,7 +233,7 @@ public sealed class RadioSystem : EntitySystem
             // RMC14
             var radioFontSize = speech.FontSize;
             var radioFontId = languagePrototype?.TypefaceId ?? speech.FontId;
-            // RMC14
+
             if (TryComp<WearingHeadsetComponent>(messageSource, out var wearingHeadset) &&
                 TryComp<RMCHeadsetComponent>(wearingHeadset.Headset, out var headsetComp))
             {
@@ -231,12 +244,11 @@ public sealed class RadioSystem : EntitySystem
                 radioFontSize += innateRadioIncrease.RadioTextIncrease;
             }
 
-            var wrappedMessage = Loc.GetString(speech.Bold ? "chat-radio-message-wrap-bold" : "chat-radio-message-wrap",
+            var wrappedMessage = Loc.GetString(
+                speech.Bold ? "chat-radio-message-wrap-bold" : "chat-radio-message-wrap",
                 ("color", channel.Color),
-                // RMC14
                 ("fontType", radioFontId),
                 ("fontSize", radioFontSize),
-                // RMC14
                 ("verb", Loc.GetString(_random.Pick(speech.SpeechVerbStrings))),
                 ("channel", $"\\[{channel.LocalizedName}\\]"),
                 ("name", FormattedMessage.EscapeText(name)),
@@ -245,36 +257,66 @@ public sealed class RadioSystem : EntitySystem
             var sendAttemptEv = new RadioSendAttemptEvent(channel, radioSource);
             RaiseLocalEvent(ref sendAttemptEv);
             RaiseLocalEvent(radioSource, ref sendAttemptEv);
+
             var canSend = !sendAttemptEv.Cancelled;
 
             var sourceMapId = Transform(radioSource).MapID;
             var hasActiveServer = HasActiveServer(sourceMapId, channel.ID);
             var sourceServerExempt = _exemptQuery.HasComp(radioSource);
 
+            // Stories-HiveMind-Start
+            var isHiveMind = channel.ID == SharedChatSystem.HivemindChannel.Id;
+            var sourceHive = isHiveMind ? _hive.GetHiveOrSelf(messageSource) : null;
+            // Stories-HiveMind-End
+
             var ttsRecipients = new HashSet<ICommonSession>();
             var speakerRelays = new List<EntityUid>();
             var radioQuery = EntityQueryEnumerator<ActiveRadioComponent, TransformComponent>();
+
             while (canSend && radioQuery.MoveNext(out var receiver, out var radio, out var transform))
             {
                 if (!radio.ReceiveAllChannels)
                 {
-                    if (!radio.Channels.Contains(channel.ID) || (TryComp<IntercomComponent>(receiver, out var intercom) &&
-                                                                 !intercom.SupportedChannels.Contains(channel.ID)))
+                    if (!radio.Channels.Contains(channel.ID) ||
+                        (TryComp<IntercomComponent>(receiver, out var intercom) &&
+                         !intercom.SupportedChannels.Contains(channel.ID)))
+                    {
                         continue;
+                    }
                 }
 
-                if (!channel.LongRange && transform.MapID != sourceMapId && !radio.GlobalReceive)
+                if (!channel.LongRange &&
+                    transform.MapID != sourceMapId &&
+                    !radio.GlobalReceive)
+                {
                     continue;
+                }
 
                 // don't need telecom server for long range channels or handheld radios and intercoms
                 var needServer = !channel.LongRange && !sourceServerExempt;
+
                 if (needServer && !hasActiveServer)
                     continue;
+
+                // Stories-HiveMind-Start
+                if (isHiveMind)
+                {
+                    var receiverHive = _hive.GetHiveOrSelf(receiver);
+
+                    if (sourceHive == null ||
+                        receiverHive == null ||
+                        sourceHive.Value.Owner != receiverHive.Value.Owner)
+                    {
+                        continue;
+                    }
+                }
+                // Stories-HiveMind-End
 
                 // check if message can be sent to specific receiver
                 var attemptEv = new RadioReceiveAttemptEvent(channel, radioSource, receiver);
                 RaiseLocalEvent(ref attemptEv);
                 RaiseLocalEvent(receiver, ref attemptEv);
+
                 if (attemptEv.Cancelled)
                     continue;
 
@@ -286,32 +328,51 @@ public sealed class RadioSystem : EntitySystem
 
                 var listenerEntity = ResolveRadioListener(receiver);
 
-                if (listenerEntity.HasValue && !_language.CanUnderstand(listenerEntity.Value, currentLanguage))
+                if (listenerEntity.HasValue &&
+                    !_language.CanUnderstand(listenerEntity.Value, currentLanguage))
                 {
-                    var obfuscatedMessage = _language.ObfuscateMessageForListener(listenerEntity.Value, message, currentLanguage);
+                    var obfuscatedMessage = _language.ObfuscateMessageForListener(
+                        listenerEntity.Value,
+                        message,
+                        currentLanguage);
+
                     actualMessage = obfuscatedMessage;
 
-                    var actualName = _chat.GetSpeakerNameForListener(messageSource, listenerEntity, name);
-                    actualWrappedMessage = Loc.GetString(speech.Bold ? "chat-radio-message-wrap-bold" : "chat-radio-message-wrap",
+                    var actualName = _chat.GetSpeakerNameForListener(
+                        messageSource,
+                        listenerEntity,
+                        name);
+
+                    actualWrappedMessage = Loc.GetString(
+                        speech.Bold ? "chat-radio-message-wrap-bold" : "chat-radio-message-wrap",
                         ("color", channel.Color),
                         ("fontType", radioFontId),
                         ("fontSize", radioFontSize),
                         ("verb", Loc.GetString(_random.Pick(speech.SpeechVerbStrings))),
                         ("channel", $"\\[{channel.LocalizedName}\\]"),
                         ("name", FormattedMessage.EscapeText(actualName)),
-                        ("message", escapeMarkup ? FormattedMessage.EscapeText(obfuscatedMessage) : obfuscatedMessage));
+                        ("message", escapeMarkup
+                            ? FormattedMessage.EscapeText(obfuscatedMessage)
+                            : obfuscatedMessage));
                 }
                 else if (listenerEntity.HasValue)
                 {
-                    var actualName = _chat.GetSpeakerNameForListener(messageSource, listenerEntity, name);
-                    actualWrappedMessage = Loc.GetString(speech.Bold ? "chat-radio-message-wrap-bold" : "chat-radio-message-wrap",
+                    var actualName = _chat.GetSpeakerNameForListener(
+                        messageSource,
+                        listenerEntity,
+                        name);
+
+                    actualWrappedMessage = Loc.GetString(
+                        speech.Bold ? "chat-radio-message-wrap-bold" : "chat-radio-message-wrap",
                         ("color", channel.Color),
                         ("fontType", radioFontId),
                         ("fontSize", radioFontSize),
                         ("verb", Loc.GetString(_random.Pick(speech.SpeechVerbStrings))),
                         ("channel", $"\\[{channel.LocalizedName}\\]"),
                         ("name", FormattedMessage.EscapeText(actualName)),
-                        ("message", escapeMarkup ? FormattedMessage.EscapeText(actualMessage) : actualMessage));
+                        ("message", escapeMarkup
+                            ? FormattedMessage.EscapeText(actualMessage)
+                            : actualMessage));
                 }
 
                 var chat = new ChatMessage(
@@ -319,23 +380,33 @@ public sealed class RadioSystem : EntitySystem
                     actualMessage,
                     actualWrappedMessage,
                     GetNetEntity(messageSource),
-                    _chatManager.EnsurePlayer(CompOrNull<ActorComponent>(messageSource)?.PlayerSession.UserId)?.Key,
+                    _chatManager.EnsurePlayer(
+                        CompOrNull<ActorComponent>(messageSource)?.PlayerSession.UserId)?.Key,
                     languageIcon: actualLanguageIcon,
                     repeatCheckSender: !HasComp<ChatRepeatIgnoreSenderComponent>(radioSource));
 
                 var chatMsg = new MsgChatMessage { Message = chat };
-                var ev = new RadioReceiveEvent(actualMessage, messageSource, channel, radioSource, chatMsg, currentLanguage)
+
+                var receiveEv = new RadioReceiveEvent(
+                    actualMessage,
+                    messageSource,
+                    channel,
+                    radioSource,
+                    chatMsg,
+                    currentLanguage)
                 {
                     SpeakerRelays = speakerRelays,
                 };
-                // RMC14
-                RaiseLocalEvent(receiver, ref ev);
+
+                RaiseLocalEvent(receiver, ref receiveEv);
 
                 var target = receiver;
+
                 // Stories-RadioTtsHeadsetCheck-Start
                 if (!HasComp<ActorComponent>(target))
                 {
                     var parent = Transform(receiver).ParentUid;
+
                     if (TryComp<WearingHeadsetComponent>(parent, out var wearing) &&
                         wearing.Headset == receiver &&
                         HasComp<ActorComponent>(parent))
@@ -345,7 +416,8 @@ public sealed class RadioSystem : EntitySystem
                 }
                 // Stories-RadioTtsHeadsetCheck-End
 
-                if (TryComp<ActorComponent>(target, out var actor) && actor.PlayerSession.Status == SessionStatus.InGame)
+                if (TryComp<ActorComponent>(target, out var actor) &&
+                    actor.PlayerSession.Status == SessionStatus.InGame)
                 {
                     ttsRecipients.Add(actor.PlayerSession);
                 }
@@ -354,35 +426,57 @@ public sealed class RadioSystem : EntitySystem
             if (speakerRelays.Count > 0)
             {
                 _chat.SendRadioSpeakersWhisperWithLanguage(
-                    speakerRelays, message, currentLanguage, evt.VoiceName, messageSource);
+                    speakerRelays,
+                    message,
+                    currentLanguage,
+                    evt.VoiceName,
+                    messageSource);
             }
 
             if (canSend && ttsRecipients.Count > 0)
             {
-                ProcessAndSendRadioTts(messageSource, message, channel, ttsRecipients);
+                ProcessAndSendRadioTts(
+                    messageSource,
+                    message,
+                    channel,
+                    ttsRecipients);
             }
 
             if (canSend &&
                 !HasComp<XenoComponent>(messageSource) &&
                 HasComp<RMCHeadsetComponent>(radioSource))
             {
-                var filter = Filter.Pvs(messageSource).RemoveWhereAttachedEntity(HasComp<XenoComponent>);
-                _audio.PlayEntity(_radioSound, filter, messageSource, false); // RMC14
+                var filter = Filter.Pvs(messageSource)
+                    .RemoveWhereAttachedEntity(HasComp<XenoComponent>);
+
+                _audio.PlayEntity(_radioSound, filter, messageSource, false);
             }
 
             if (name != Name(messageSource))
-                _adminLogger.Add(LogType.Chat, LogImpact.Low, $"Radio message from {ToPrettyString(messageSource):user} as {name} on {channel.LocalizedName} in {currentLanguage}: {message}");
+            {
+                _adminLogger.Add(
+                    LogType.Chat,
+                    LogImpact.Low,
+                    $"Radio message from {ToPrettyString(messageSource):user} as {name} on {channel.LocalizedName} in {currentLanguage}: {message}");
+            }
             else
-                _adminLogger.Add(LogType.Chat, LogImpact.Low, $"Radio message from {ToPrettyString(messageSource):user} on {channel.LocalizedName} in {currentLanguage}: {message}");
+            {
+                _adminLogger.Add(
+                    LogType.Chat,
+                    LogImpact.Low,
+                    $"Radio message from {ToPrettyString(messageSource):user} on {channel.LocalizedName} in {currentLanguage}: {message}");
+            }
 
             var replayChat = new ChatMessage(
                 ChatChannel.Radio,
                 message,
                 wrappedMessage,
                 GetNetEntity(messageSource),
-                _chatManager.EnsurePlayer(CompOrNull<ActorComponent>(messageSource)?.PlayerSession.UserId)?.Key,
+                _chatManager.EnsurePlayer(
+                    CompOrNull<ActorComponent>(messageSource)?.PlayerSession.UserId)?.Key,
                 languageIcon: languageIcon,
                 repeatCheckSender: !HasComp<ChatRepeatIgnoreSenderComponent>(radioSource));
+
             _replay.RecordServerMessage(replayChat);
         }
         finally
@@ -398,6 +492,7 @@ public sealed class RadioSystem : EntitySystem
             return receiver;
 
         var wearer = Transform(receiver).ParentUid;
+
         if (wearer.IsValid() &&
             TryComp<WearingHeadsetComponent>(wearer, out var wearing) &&
             wearing.Headset == receiver)
