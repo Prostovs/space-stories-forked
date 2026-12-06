@@ -189,19 +189,34 @@ public abstract class SharedXenoHiveSystem : EntitySystem
         }
     }
 
-    public Entity<HiveComponent>? GetHiveByName(string hiveName)
+public Entity<HiveComponent>? GetHiveById(string hiveId)
+{
+    var query = EntityQueryEnumerator<HiveComponent>();
+
+    while (query.MoveNext(out var uid, out var hive))
     {
-        var query = EntityQueryEnumerator<HiveComponent>();
-
-        while (query.MoveNext(out var uid, out var hive))
-        {
-            if (MetaData(uid).EntityName == hiveName)
-                return (uid, hive);
-        }
-
-        return null;
+        if (uid.ToString() == hiveId)
+            return (uid, hive);
     }
 
+    return null;
+}
+
+public Entity<HiveComponent>? GetHiveByName(string hiveName)
+{
+    var query = EntityQueryEnumerator<HiveComponent>();
+
+    while (query.MoveNext(out var uid, out var hive))
+    {
+        if (!TryComp<MetaDataComponent>(uid, out var metadata))
+            continue;
+
+        if (metadata.EntityName == hiveName)
+            return (uid, hive);
+    }
+
+    return null;
+}
     /// <summary>
     /// Returns true if the entity has a valid hive, i.e. it isn't a rogue xeno.
     /// Only use this if you don't need to use the hive for anything after.
